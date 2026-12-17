@@ -38,6 +38,16 @@ def get_market_insights(crop, region, area_acres=None):
             & (df["Region"].str.lower() == region_str.lower())
         ]
 
+        if match.empty and crop_str and region_str:
+            reg_lower = region_str.lower()
+            state_mask = [
+                (str(c).strip().lower() == crop_str.lower())
+                and (str(r).strip().lower() in reg_lower)
+                for c, r in zip(df["Crop"], df["Region"])
+            ]
+            if any(state_mask):
+                match = df[state_mask]
+
         if match.empty and crop_str:
             match = df[df["Crop"].str.lower() == crop_str.lower()]
 

@@ -112,15 +112,20 @@ def _derive_weather_advisory(temp_c, humidity_pct, precip_mm, rain_prob):
     return " ".join(notes)
 
 
+STATE_CITIES = {
+    "Tamil Nadu": ["Thanjavur", "Coimbatore", "Madurai", "Erode", "Tiruchirappalli", "Salem", "Vellore"],
+    "Punjab": ["Ludhiana", "Amritsar", "Patiala", "Jalandhar", "Bathinda", "Moga"],
+    "Kerala": ["Thrissur", "Palakkad", "Kottayam", "Kozhikode", "Alappuzha", "Idukki"],
+    "Andhra Pradesh": ["Guntur", "Vijayawada", "Kurnool", "Rajahmundry", "Nellore", "Tirupati", "Anantapur"],
+    "Telangana": ["Warangal", "Nizamabad", "Karimnagar", "Khammam", "Hyderabad", "Nalgonda"],
+    "Maharashtra": ["Nagpur", "Nashik", "Pune", "Kolhapur", "Chhatrapati Sambhajinagar", "Solapur", "Akola"],
+    "Karnataka": ["Mandya", "Mysuru", "Belagavi", "Hubballi", "Shivamogga", "Raichur", "Bengaluru"],
+    "Uttar Pradesh": ["Lucknow", "Varanasi", "Meerut", "Agra", "Kanpur", "Gorakhpur", "Prayagraj"],
+}
+
 STATE_AGRI_HUBS = {
-    "tamil nadu": "Thanjavur, Tamil Nadu, India",
-    "punjab": "Ludhiana, Punjab, India",
-    "kerala": "Thrissur, Kerala, India",
-    "andhra pradesh": "Guntur, Andhra Pradesh, India",
-    "telangana": "Warangal, Telangana, India",
-    "maharashtra": "Nagpur, Maharashtra, India",
-    "karnataka": "Mandya, Karnataka, India",
-    "uttar pradesh": "Lucknow, Uttar Pradesh, India",
+    state.lower(): f"{cities[0]}, {state}, India"
+    for state, cities in STATE_CITIES.items()
 }
 
 
@@ -195,9 +200,9 @@ def get_weather_forecast(region="Unknown", season=None):
             pass
 
     for state_name, baseline in SEASONAL_FALLBACKS.items():
-        if state_name.lower() == clean_region.lower():
+        if state_name.lower() == clean_region.lower() or state_name.lower() in clean_region.lower():
             fallback = dict(baseline)
-            fallback["Source"] = f"Regional Climate Baseline ({state_name})"
+            fallback["Source"] = f"Regional Climate Baseline ({clean_region})"
             if season:
                 fallback["Forecast"] = baseline["Forecast"].replace("None", str(season))
             return fallback

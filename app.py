@@ -13,7 +13,7 @@ from agents.expert_agent import (
 )
 from agents.market_agent import get_market_insights
 from agents.orchestrator import orchestrate_response
-from agents.weather_agent import get_weather_forecast
+from agents.weather_agent import STATE_CITIES, get_weather_forecast
 from utils.db_utils import get_recent_interactions, init_db, log_interaction
 from utils.llm_utils import analyze_leaf_image, transcribe_voice_audio
 
@@ -45,17 +45,7 @@ TTS_LANG_CODES = {
     "Marathi (मराठी)": "mr-IN",
 }
 
-REGIONS = [
-    "Tamil Nadu",
-    "Punjab",
-    "Kerala",
-    "Andhra Pradesh",
-    "Telangana",
-    "Maharashtra",
-    "Karnataka",
-    "Uttar Pradesh",
-    "Other (Custom City / State)",
-]
+REGIONS = list(STATE_CITIES.keys()) + ["Other (Custom City / State)"]
 
 SEASONS = ["Kharif", "Rabi", "Zaid"]
 
@@ -132,7 +122,7 @@ def _inject_elyro_styles():
             font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
         .block-container {
-            padding-top: 1.35rem !important;
+            padding-top: 3.75rem !important;
             padding-bottom: 2.5rem !important;
             max-width: 1280px !important;
         }
@@ -167,7 +157,8 @@ def _inject_elyro_styles():
             align-items: center;
             justify-content: space-between;
             gap: 14px;
-            padding: 16px 20px;
+            padding: 15px 20px;
+            margin-top: 4px;
             border-radius: 16px;
             border: 1px solid rgba(148, 163, 184, 0.24);
             background: linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(15, 23, 42, 0.03) 100%);
@@ -195,15 +186,16 @@ def _inject_elyro_styles():
         .gh-title-row {
             display: flex;
             align-items: center;
-            gap: 8px;
+            gap: 9px;
             flex-wrap: wrap;
         }
         .gh-title {
-            font-size: 1.28rem;
+            font-size: 1.35rem;
             font-weight: 800;
             letter-spacing: -0.02em;
-            margin: 0;
-            line-height: 1.2;
+            margin: 0 !important;
+            padding: 0 !important;
+            line-height: 1.15 !important;
         }
         .gh-badge {
             display: inline-flex;
@@ -420,7 +412,7 @@ def _render_top_header(farmer, farm_acres, lang_label):
             '<div class="gh-logo">🌾</div>'
             '<div>'
             '<div class="gh-title-row">'
-            '<h1 class="gh-title">GreenHarvest AI</h1>'
+            '<div class="gh-title">GreenHarvest AI</div>'
             '<span class="gh-badge">AgriGPT Multi-Agent</span>'
             '</div>'
             '<p class="gh-subtitle">Real-time weather, acreage-scaled agronomy, AI leaf diagnostics &amp; mandi intelligence</p>'
@@ -460,7 +452,7 @@ def _clip_text(text, max_len=72):
     return f"{clipped}…"
 
 
-def _render_kpi_strip(weather_res, agro_res, market_res, farm_acres):
+def _render_kpi_strip(weather_res, agro_res, market_res, farm_acres, location_label=""):
     temp_raw = str(weather_res.get("Temperature", "N/A"))
     temp_val = temp_raw.split("(")[0].strip() or "N/A"
     hum_val = str(weather_res.get("Humidity", "N/A"))
@@ -468,6 +460,8 @@ def _render_kpi_strip(weather_res, agro_res, market_res, farm_acres):
         weather_res.get("Condition") or weather_res.get("Forecast") or weather_res.get("Advisory", "Forecast active"),
         max_len=64,
     )
+    city_tag = str(location_label).split(",")[0].strip()
+    weather_title = f"🌦️ Live Weather · {city_tag}" if city_tag else "🌦️ Live Weather"
 
     price_raw = str(market_res.get("Current Price", "Check e-NAM"))
     price_val = price_raw.split("(")[0].strip()
@@ -490,7 +484,7 @@ def _render_kpi_strip(weather_res, agro_res, market_res, farm_acres):
         (
             '<div class="gh-kpi-grid">'
             '<div class="gh-kpi-card gh-acc-blue">'
-            '<div class="gh-kpi-label">🌦️ Live Weather</div>'
+            f'<div class="gh-kpi-label">{_e(weather_title)}</div>'
             f'<div class="gh-kpi-value">{_e(temp_val)}</div>'
             f'<div class="gh-kpi-sub">Humidity: {_e(hum_val)} · {_e(cond_val)}</div>'
             '</div>'
@@ -611,6 +605,17 @@ with st.sidebar:
             "- **Secure Backend:** AI credentials stay strictly server-side with automatic fallback protection."
         )
 
+def _state_slug(state_name):
+    return re.sub(r"[^a-z0-9]+", "_", str(state_name or "india").lower()).strip("_") or "india"
+
+
+def _city_options_for(state_name):
+    cities = STATE_CITIES.get(state_name)
+    if cities:
+        return list(cities) + ["Other (Custom City)"]
+    return ["Other (Custom City)"]
+
+
 def _resolve_active_farmer(preset_df, farm_acres):
     crop_list = get_crop_list()
     soil_list = get_soil_list()
@@ -623,17 +628,46 @@ def _resolve_active_farmer(preset_df, farm_acres):
         if picked not in names:
             picked = names[0]
         farmer = preset_df[preset_df["Name"] == picked].iloc[0].to_dict()
+        state_val = str(farmer.get("Location", "Tamil Nadu")).strip() or "Tamil Nadu"
+        slug = _state_slug(state_val)
+        city_opts = _city_options_for(state_val)
+        city_pick = st.session_state.get(f"gh_existing_city_{slug}", city_opts[0])
+        if str(city_pick).startswith("Other"):
+            city_val = str(st.session_state.get(f"gh_existing_city_custom_{slug}", city_opts[0])).strip() or city_opts[0]
+        else:
+            city_val = str(city_pick).strip()
+        farmer["State"] = state_val
+        farmer["City"] = city_val
+        farmer["Location"] = f"{city_val}, {state_val}" if city_val and city_val.lower() != state_val.lower() else state_val
         farmer["AreaAcres"] = farm_acres
         return farmer
 
     region_pick = st.session_state.get("gh_region_pick", REGIONS[0])
+    if str(region_pick).startswith("Other"):
+        raw_custom = str(st.session_state.get("gh_region_custom", "Guntur, Andhra Pradesh")).strip() or "Guntur, Andhra Pradesh"
+        parts = [p.strip() for p in raw_custom.split(",", 1)]
+        city_val = parts[0]
+        state_val = parts[1] if len(parts) > 1 else parts[0]
+        loc_val = raw_custom
+    else:
+        state_val = str(region_pick).strip() or "Tamil Nadu"
+        slug = _state_slug(state_val)
+        city_opts = _city_options_for(state_val)
+        city_pick = st.session_state.get(f"gh_new_city_{slug}", city_opts[0])
+        if str(city_pick).startswith("Other"):
+            city_val = str(st.session_state.get(f"gh_new_city_custom_{slug}", "")).strip() or city_opts[0]
+        else:
+            city_val = str(city_pick).strip()
+        loc_val = f"{city_val}, {state_val}"
+
     crop_pick = st.session_state.get("gh_crop_pick", crop_list[0] if crop_list else "Rice")
-    region_val = st.session_state.get("gh_region_custom", "Guntur") if str(region_pick).startswith("Other") else region_pick
     crop_val = st.session_state.get("gh_crop_custom", "Chilli") if str(crop_pick).startswith("Other") else crop_pick
 
     return {
         "Name": str(st.session_state.get("gh_name", "Kiran")).strip() or "Farmer",
-        "Location": str(region_val).strip() or "Tamil Nadu",
+        "State": state_val,
+        "City": city_val,
+        "Location": loc_val,
         "Crop": str(crop_val).strip() or "Rice",
         "SoilType": st.session_state.get("gh_soil", soil_list[0] if soil_list else "Clay"),
         "Season": st.session_state.get("gh_season", SEASONS[0]),
@@ -670,7 +704,13 @@ live_market_preview = get_market_insights(
 
 # Top Elyro Header & KPI Summary Strip (at very top of page)
 _render_top_header(selected_farmer, farm_acres, selected_language)
-_render_kpi_strip(live_weather_preview, live_agro_preview, live_market_preview, farm_acres)
+_render_kpi_strip(
+    live_weather_preview,
+    live_agro_preview,
+    live_market_preview,
+    farm_acres,
+    location_label=selected_farmer.get("Location", ""),
+)
 
 # Section 1: Farmer Profile & Parameters (Collapsible Card like Elyro)
 with st.expander("👩‍🌾 Farmer Profile & Farm Parameters", expanded=True):
@@ -682,37 +722,85 @@ with st.expander("👩‍🌾 Farmer Profile & Farm Parameters", expanded=True):
     )
 
     if input_mode == "Select Existing Farmer" and not preset_df.empty and "Name" in preset_df.columns:
-        selected_name = st.selectbox("Select Farmer", preset_df["Name"].unique(), key="gh_existing_name")
-        selected_farmer = preset_df[preset_df["Name"] == selected_name].iloc[0].to_dict()
+        ex_c1, ex_c2 = st.columns(2, gap="medium")
+        with ex_c1:
+            selected_name = st.selectbox("Select Farmer", preset_df["Name"].unique(), key="gh_existing_name")
+        base_farmer = preset_df[preset_df["Name"] == selected_name].iloc[0].to_dict()
+        ex_state = str(base_farmer.get("Location", "Tamil Nadu")).strip() or "Tamil Nadu"
+        ex_slug = _state_slug(ex_state)
+        ex_cities = _city_options_for(ex_state)
+        with ex_c2:
+            ex_city_pick = st.selectbox(f"City / District ({ex_state})", ex_cities, index=0, key=f"gh_existing_city_{ex_slug}")
+        if str(ex_city_pick).startswith("Other"):
+            ex_city = st.text_input(
+                f"Enter City / Town in {ex_state}",
+                value=ex_cities[0],
+                key=f"gh_existing_city_custom_{ex_slug}",
+            ).strip() or ex_cities[0]
+        else:
+            ex_city = ex_city_pick
+
+        selected_farmer = dict(base_farmer)
+        selected_farmer["State"] = ex_state
+        selected_farmer["City"] = ex_city
+        selected_farmer["Location"] = f"{ex_city}, {ex_state}"
         selected_farmer["AreaAcres"] = farm_acres
         _render_profile_strip(selected_farmer, farm_acres)
     else:
-        col1, col2, col3 = st.columns(3, gap="medium")
-        with col1:
+        r1c1, r1c2, r1c3 = st.columns(3, gap="medium")
+        with r1c1:
             custom_name = st.text_input("Farmer Name", value="Kiran", key="gh_name")
-            region_pick = st.selectbox("State / Region", REGIONS, index=0, key="gh_region_pick")
-        with col2:
+        with r1c2:
+            region_pick = st.selectbox("State", REGIONS, index=0, key="gh_region_pick")
+        with r1c3:
+            if str(region_pick).startswith("Other"):
+                custom_region = st.text_input("Enter City, State", value="Guntur, Andhra Pradesh", key="gh_region_custom")
+                new_city = custom_region.split(",")[0].strip() or "Guntur"
+                new_state = custom_region.split(",")[1].strip() if "," in custom_region else new_city
+            else:
+                new_state = region_pick
+                new_slug = _state_slug(new_state)
+                new_cities = _city_options_for(new_state)
+                city_pick = st.selectbox("City / District", new_cities, index=0, key=f"gh_new_city_{new_slug}")
+                if str(city_pick).startswith("Other"):
+                    new_city = new_cities[0]
+                else:
+                    new_city = city_pick
+
+        r2c1, r2c2, r2c3, r2c4 = st.columns(4, gap="medium")
+        with r2c1:
             crop_options = get_crop_list() + ["Other (Custom Crop)"]
             crop_pick = st.selectbox("Crop", crop_options, index=0, key="gh_crop_pick")
+        with r2c2:
             custom_soil = st.selectbox("Soil Type", get_soil_list(), index=0, key="gh_soil")
-        with col3:
+        with r2c3:
             custom_season = st.selectbox("Season", SEASONS, index=0, key="gh_season")
+        with r2c4:
             custom_irrigation = st.selectbox("Irrigation Method", get_irrigation_list(), index=1, key="gh_irrigation")
 
-        custom_region = region_pick
+        need_custom_city = not str(region_pick).startswith("Other") and str(city_pick).startswith("Other")
+        need_custom_crop = str(crop_pick).startswith("Other")
         custom_crop = crop_pick
-        if region_pick.startswith("Other") or crop_pick.startswith("Other"):
-            extra_c1, extra_c2, _ = st.columns(3, gap="medium")
-            with extra_c1:
-                if region_pick.startswith("Other"):
-                    custom_region = st.text_input("Enter City or State", value="Guntur", key="gh_region_custom")
-            with extra_c2:
-                if crop_pick.startswith("Other"):
+        if need_custom_city or need_custom_crop:
+            xc1, xc2 = st.columns(2, gap="medium")
+            with xc1:
+                if need_custom_city:
+                    new_city = st.text_input(
+                        f"Enter Custom City / Town in {new_state}",
+                        value="",
+                        placeholder="e.g. Pollachi",
+                        key=f"gh_new_city_custom_{new_slug}",
+                    ).strip() or new_cities[0]
+            with xc2:
+                if need_custom_crop:
                     custom_crop = st.text_input("Enter Crop Name", value="Chilli", key="gh_crop_custom")
 
+        loc_combined = custom_region.strip() if str(region_pick).startswith("Other") else f"{new_city}, {new_state}"
         selected_farmer = {
             "Name": custom_name.strip() or "Farmer",
-            "Location": custom_region.strip() or "Tamil Nadu",
+            "State": new_state,
+            "City": new_city,
+            "Location": loc_combined or "Thanjavur, Tamil Nadu",
             "Crop": custom_crop.strip() or "Rice",
             "SoilType": custom_soil,
             "Season": custom_season,
