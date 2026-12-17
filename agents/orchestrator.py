@@ -10,6 +10,7 @@ def orchestrate_response(
     language="English",
     provider_override="Auto",
     api_key_override="",
+    quick_qa=False,
 ):
     farmer = farmer_context or {
         "Name": "Ramesh",
@@ -40,7 +41,31 @@ def orchestrate_response(
     area_line = f"- Land Area: {farmer.get('AreaAcres')} acres\n" if farmer.get("AreaAcres") else ""
     question_block = f"\nFarmer Question: {question.strip()}\n" if question and str(question).strip() else ""
 
-    prompt = f"""
+    if quick_qa and question and str(question).strip():
+        prompt = f"""
+Farmer Details:
+- Name: {farmer.get('Name', 'Unknown')}
+- Crop: {farmer.get('Crop', 'Unknown')}
+- Location: {farmer.get('Location', 'Unknown')}
+- Soil Type: {farmer.get('SoilType', 'Unknown')}
+- Irrigation: {farmer.get('Irrigation', 'Unknown')}
+- Season: {farmer.get('Season', 'Unknown')}
+{area_line}
+Weather Forecast:
+{weather_info}
+
+Expert Advice:
+{agro_info}
+
+Market Trends:
+{market_info}
+
+Farmer Voice/Text Question: "{question.strip()}"
+
+Provide a clear, direct, practical answer to the farmer's question above tailored to their crop, soil, live weather, and market conditions (using concise actionable bullets).
+"""
+    else:
+        prompt = f"""
 Farmer Details:
 - Name: {farmer.get('Name', 'Unknown')}
 - Crop: {farmer.get('Crop', 'Unknown')}
@@ -59,6 +84,7 @@ Market Trends:
 {market_info}
 
 Based on the above information, please provide a clear, practical plan covering:
+{"0. Direct answer to the Farmer Question first" if question_block else ""}
 1. Personalized farming recommendations (nutrient dosage, soil health, seed & irrigation schedule)
 2. Potential risks to watch for (weather & pests)
 3. Suggested actions & disease control for the current season

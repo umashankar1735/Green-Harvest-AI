@@ -1,6 +1,9 @@
 import html
+import json
+import re
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from agents.expert_agent import (
     get_agro_advice,
     get_crop_diseases,
@@ -30,6 +33,55 @@ LANGUAGES = [
     "Malayalam (മലയാളം)",
     "Marathi (मराठी)",
 ]
+
+TTS_LANG_CODES = {
+    "English": "en-IN",
+    "Hindi (हिन्दी)": "hi-IN",
+    "Telugu (తెలుగు)": "te-IN",
+    "Tamil (தமிழ்)": "ta-IN",
+    "Kannada (ಕನ್ನಡ)": "kn-IN",
+    "Malayalam (മലയാളം)": "ml-IN",
+    "Marathi (मराठी)": "mr-IN",
+}
+
+
+def _render_tts_button(text, lang_label):
+    clean = re.sub(r"[#*`_>|]+", " ", str(text or ""))
+    clean = re.sub(r"\s+", " ", clean).strip()[:1200]
+    if not clean:
+        return
+    lang_code = TTS_LANG_CODES.get(lang_label, "en-IN")
+    components.html(
+        f"""
+        <div style="display:flex;gap:8px;align-items:center;font-family:sans-serif;">
+          <button id="speakBtn" style="padding:7px 14px;border-radius:8px;border:none;background:#10b981;color:#ffffff;font-weight:700;font-size:12px;cursor:pointer;">
+            🔊 Read Answer Aloud
+          </button>
+          <button id="stopBtn" style="padding:7px 12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#f8fafc;font-weight:600;font-size:12px;cursor:pointer;">
+            ⏹ Stop
+          </button>
+        </div>
+        <script>
+          const text = {json.dumps(clean)};
+          const lang = {json.dumps(lang_code)};
+          const speakBtn = document.getElementById("speakBtn");
+          const stopBtn = document.getElementById("stopBtn");
+          if (!("speechSynthesis" in window)) {{
+            speakBtn.disabled = true;
+            speakBtn.textContent = "Speech unsupported in this browser";
+          }} else {{
+            speakBtn.onclick = () => {{
+              window.speechSynthesis.cancel();
+              const u = new SpeechSynthesisUtterance(text);
+              u.lang = lang;
+              window.speechSynthesis.speak(u);
+            }};
+            stopBtn.onclick = () => window.speechSynthesis.cancel();
+          }}
+        </script>
+        """,
+        height=44,
+    )
 
 REGIONS = [
     "Tamil Nadu",
@@ -211,6 +263,10 @@ with tool_col1:
     with st.expander("🎙️ Voice & Question Assistant", expanded=True):
         if "farmer_question" not in st.session_state:
             st.session_state["farmer_question"] = ""
+        if "voice_answer" not in st.session_state:
+            st.session_state["voice_answer"] = ""
+        if "voice_answer_status" not in st.session_state:
+            st.session_state["voice_answer_status"] = ""
 
         audio_bytes = None
         audio_name = "voice_query.wav"
@@ -226,17 +282,27 @@ with tool_col1:
                 audio_name = uploaded_audio.name
 
         if audio_bytes is not None:
-            if st.button("📝 Transcribe Voice Query"):
-                transcript, v_err = transcribe_voice_audio(
-                    audio_bytes,
-                    filename=audio_name,
-                    override_key=user_api_key if ("auto" in provider_choice.lower() or "groq" in provider_choice.lower()) else "",
-                )
-                if transcript:
-                    st.session_state["farmer_question"] = transcript
-                    st.success(f"Transcribed: {transcript}")
-                else:
-                    st.warning(f"Could not transcribe audio automatically ({v_err}). You can type your question below.")
+            if st.button("🎙️ Transcribe & Answer Voice Query", type="primary"):
+                with st.spinner("Transcribing voice & generating response..."):
+                    transcript, v_err = transcribe_voice_audio(
+                        audio_bytes,
+                        filename=audio_name,
+                        override_key=user_api_key if ("auto" in provider_choice.lower() or "groq" in provider_choice.lower()) else "",
+                    )
+                    if transcript:
+                        st.session_state["farmer_question"] = transcript
+                        qa_res = orchestrate_response(
+                            farmer_context=selected_farmer,
+                            question=transcript,
+                            language=selected_language,
+                            provider_override=provider_choice,
+                            api_key_override=user_api_key,
+                            quick_qa=True,
+                        )
+                        st.session_state["voice_answer"] = qa_res.get("LLM Response", "")
+                        st.session_state["voice_answer_status"] = st.session_state.get("llm_status", "")
+                    else:
+                        st.warning(f"Could not transcribe audio automatically ({v_err}). You can type your question below.")
 
         farmer_question = st.text_area(
             "Ask a specific crop, fertilizer, pest, or mandi question (optional)",
@@ -244,6 +310,27 @@ with tool_col1:
             height=80,
             placeholder=f"e.g. Yellow spots noticed on my {selected_farmer.get('Crop')} leaves after rain — what should I do?",
         )
+
+        if farmer_question.strip():
+            if st.button("💬 Ask AgriGPT"):
+                with st.spinner("Generating direct answer..."):
+                    qa_res = orchestrate_response(
+                        farmer_context=selected_farmer,
+                        question=farmer_question,
+                        language=selected_language,
+                        provider_override=provider_choice,
+                        api_key_override=user_api_key,
+                        quick_qa=True,
+                    )
+                    st.session_state["voice_answer"] = qa_res.get("LLM Response", "")
+                    st.session_state["voice_answer_status"] = st.session_state.get("llm_status", "")
+
+        if st.session_state.get("voice_answer"):
+            st.success(f"**Question:** {st.session_state.get('farmer_question', '').strip()}")
+            st.markdown(st.session_state["voice_answer"])
+            _render_tts_button(st.session_state["voice_answer"], selected_language)
+            if st.session_state.get("voice_answer_status"):
+                st.caption(st.session_state["voice_answer_status"])
 
 with tool_col2:
     with st.expander("🔬 Crop Disease Scanner & Remedy Lookup", expanded=True):
