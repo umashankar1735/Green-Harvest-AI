@@ -81,11 +81,12 @@ def _render_tts_button(text, lang_label):
     lang_code = TTS_LANG_CODES.get(lang_label, "en-IN")
     components.html(
         f"""
+        <html><body style="margin:0;padding:2px 0;background:transparent;">
         <div style="display:flex;gap:8px;align-items:center;font-family:'Plus Jakarta Sans',sans-serif;">
           <button id="speakBtn" style="padding:7px 14px;border-radius:10px;border:none;background:#059669;color:#ffffff;font-weight:700;font-size:12px;cursor:pointer;">
             🔊 Read Answer Aloud
           </button>
-          <button id="stopBtn" style="padding:7px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.75);color:#f8fafc;font-weight:600;font-size:12px;cursor:pointer;">
+          <button id="stopBtn" style="padding:7px 12px;border-radius:10px;border:1px solid #94a3b8;background:#334155;color:#ffffff;font-weight:600;font-size:12px;cursor:pointer;">
             ⏹ Stop
           </button>
         </div>
@@ -107,6 +108,7 @@ def _render_tts_button(text, lang_label):
             stopBtn.onclick = () => window.speechSynthesis.cancel();
           }}
         </script>
+        </body></html>
         """,
         height=44,
     )
@@ -952,23 +954,32 @@ with _card_container():
     with cta_right:
         generate_clicked = st.button("🚀 Generate Farming Advice", type="primary", use_container_width=True)
 
+if "full_advisory_result" not in st.session_state:
+    st.session_state["full_advisory_result"] = None
+if "full_advisory_status" not in st.session_state:
+    st.session_state["full_advisory_status"] = ""
+
 if generate_clicked:
     with st.spinner("Running multi-agent weather, soil, market & AI orchestration..."):
-        result = orchestrate_response(
+        res = orchestrate_response(
             farmer_context=selected_farmer,
             question=farmer_question,
             language=selected_language,
         )
+        st.session_state["full_advisory_result"] = res
+        st.session_state["full_advisory_status"] = st.session_state.get("llm_status", "")
         try:
             log_interaction(
-                result["Farmer Info"],
-                result["Weather Forecast"],
-                result["Expert Advice"],
-                result["Market Trends"],
+                res["Farmer Info"],
+                res["Weather Forecast"],
+                res["Expert Advice"],
+                res["Market Trends"],
             )
         except Exception:
             pass
 
+result = st.session_state.get("full_advisory_result")
+if result:
     w_res = result.get("Weather Forecast", {})
     m_res = result.get("Market Trends", {})
 
@@ -979,9 +990,9 @@ if generate_clicked:
         )
         st.markdown(result.get("LLM Response", ""))
         _render_tts_button(result.get("LLM Response", ""), selected_language)
-        llm_status = st.session_state.get("llm_status")
-        if llm_status:
-            st.caption(llm_status)
+        adv_status = st.session_state.get("full_advisory_status") or st.session_state.get("llm_status")
+        if adv_status:
+            st.caption(adv_status)
 
     tab1, tab2, tab3, tab4 = st.tabs([
         "👨‍🌾 Farmer Context",

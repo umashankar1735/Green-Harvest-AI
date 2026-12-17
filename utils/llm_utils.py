@@ -80,7 +80,13 @@ def _prepare_image_b64(image_bytes):
         from PIL import Image
 
         with Image.open(io.BytesIO(image_bytes)) as img:
-            img = img.convert("RGB")
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                img = bg
+            else:
+                img = img.convert("RGB")
             img.thumbnail((1024, 1024))
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=85, optimize=True)

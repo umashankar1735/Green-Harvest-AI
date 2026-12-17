@@ -137,6 +137,15 @@ def _fetch_open_meteo(region, season=None):
     geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={query}&count=5&language=en&format=json"
     geo = _fetch_json(geo_url, timeout=5)
     results = geo.get("results") or []
+    if not results and "," in cleaned:
+        state_part = cleaned.split(",")[-1].strip().lower()
+        fallback_hub = STATE_AGRI_HUBS.get(state_part)
+        if fallback_hub:
+            geo = _fetch_json(
+                f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(fallback_hub)}&count=5&language=en&format=json",
+                timeout=5,
+            )
+            results = geo.get("results") or []
     if not results:
         return None
 
