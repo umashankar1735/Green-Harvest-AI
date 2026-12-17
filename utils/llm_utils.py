@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import os
 import re
@@ -13,6 +15,11 @@ GROQ_MODELS = [
     "llama-3.1-8b-instant",
 ]
 
+GROQ_VISION_MODELS = [
+    "qwen/qwen3.8-27b",
+    "meta-models/muse-spark-open",
+]
+
 GEMINI_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.0-flash",
@@ -24,6 +31,16 @@ OPENROUTER_MODELS = [
     "openai/gpt-oss-20b:free",
     "google/gemma-3-27b-it:free",
 ]
+
+WHISPER_ISO_CODES = {
+    "English": "en",
+    "Hindi (हिन्दी)": "hi",
+    "Telugu (తెలుగు)": "te",
+    "Tamil (தமிழ்)": "ta",
+    "Kannada (ಕನ್ನಡ)": "kn",
+    "Malayalam (മലയാളം)": "ml",
+    "Marathi (मराठी)": "mr",
+}
 
 
 def _get_secret(key_name):
@@ -57,8 +74,23 @@ def _clean_text(val, default):
     return text if text else default
 
 
+def _prepare_image_b64(image_bytes):
+    """Resize oversized uploads and return (base64_str, mime_type)."""
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            img = img.convert("RGB")
+            img.thumbnail((1024, 1024))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85, optimize=True)
+            return base64.b64encode(buf.getvalue()).decode("ascii"), "image/jpeg"
+    except Exception:
+        return base64.b64encode(image_bytes).decode("ascii"), "image/jpeg"
+
+
 def _build_structured_fallback(context=None, question="", language="English"):
-    """Build deterministic multi-agent farming advice when no live LLM key is active."""
+    """Build deterministic multi-agent farming advice when no live LLM key responds."""
     ctx = context or {}
     farmer = ctx.get("farmer") or {}
     weather = ctx.get("weather") or {}
@@ -71,7 +103,6 @@ def _build_structured_fallback(context=None, question="", language="English"):
     soil = _clean_text(farmer.get("SoilType"), "Loamy")
     season = _clean_text(farmer.get("Season"), "Current Season")
     irrigation = _clean_text(farmer.get("Irrigation"), "Standard")
-    acres = farmer.get("AreaAcres")
 
     fertilizer = _clean_text(agro.get("Fertilizer"), "Follow balanced NPK dosage based on soil test.")
     soil_health = _clean_text(agro.get("Soil Health"), "Incorporate decomposed FYM or vermicompost.")
@@ -90,8 +121,9 @@ def _build_structured_fallback(context=None, question="", language="English"):
     demand = _clean_text(market.get("Demand Trend"), "Steady")
     trend = _clean_text(market.get("Price Trend"), "Stable")
     market_advice = _clean_text(market.get("Market Advice"), "Compare local mandi and FPO rates before sale.")
+    harvest_est = market.get("Estimated Harvest Output")
 
-    area_line = f"- **Farm Scale Note ({acres} acres):** Multiply per-acre nutrient inputs proportionally.\n" if acres else ""
+    harvest_line = f"- **Estimated Output:** {harvest_est}\n" if harvest_est else ""
     question_line = (
         f"### Query Response: _{question.strip()}_\n"
         f"- Apply the soil, pest, and disease guidance below specifically tailored to **{crop}** on **{soil}** soil under **{season}** weather ({temp}, {humidity} humidity).\n\n"
@@ -99,8 +131,7 @@ def _build_structured_fallback(context=None, question="", language="English"):
         else ""
     )
     lang_note = (
-        f"\n\n> *Note: Direct {language} translation requires an active Groq, Gemini, or OpenRouter key; "
-        "structured live data recommendations are displayed below.*"
+        f"\n\n> *Note: Direct {language} translation requires an active server LLM key; structured data-backed guidance is shown below.*"
         if language and not language.startswith("English")
         else ""
     )
@@ -109,7 +140,6 @@ def _build_structured_fallback(context=None, question="", language="English"):
         f"{question_line}"
         f"### 1. Personalized Farming Recommendations ({name} — {crop})\n"
         f"- **Fertilizer Suggestions ({soil} Soil):** {fertilizer}\n"
-        f"{area_line}"
         f"- **Soil Health Care:** {soil_health}\n"
         f"- **Water & Irrigation ({irrigation}):** {water_mgmt}\n"
         f"- **Seed Selection & Sowing:** {seeds} | {general_advice}\n\n"
@@ -123,6 +153,7 @@ def _build_structured_fallback(context=None, question="", language="English"):
         f"- Schedule basal/top-dress nutrients only during dry weather windows.\n\n"
         f"### 4. Market Strategy Advice\n"
         f"- **Current Price:** {price} | **Demand:** {demand} ({trend} trend)\n"
+        f"{harvest_line}"
         f"- **Strategy:** {market_advice}"
         f"{lang_note}"
     )
@@ -130,7 +161,7 @@ def _build_structured_fallback(context=None, question="", language="English"):
 
 def _call_groq(prompt, api_key, system_prompt):
     client = Groq(api_key=api_key)
-    last_err = "No models succeeded"
+    last_err = "No Groq models succeeded"
     for model in GROQ_MODELS:
         try:
             response = client.chat.completions.create(
@@ -213,16 +244,18 @@ def _call_openrouter(prompt, api_key, system_prompt):
     return None, None, last_err
 
 
-def transcribe_voice_audio(audio_bytes, filename="query.wav", override_key=""):
-    """Transcribe voice input with Groq Whisper when an active GROQ_API_KEY is available."""
-    key = (override_key or "").strip() or _get_secret("GROQ_API_KEY")
+def transcribe_voice_audio(audio_bytes, filename="query.wav", language="English"):
+    """Transcribe voice input with Groq Whisper when GROQ_API_KEY is active."""
+    key = _get_secret("GROQ_API_KEY")
     if not key:
-        return None, "Voice transcription requires an active Groq API key (GROQ_API_KEY)."
+        return None, "Voice transcription requires GROQ_API_KEY configured on the server."
     try:
         client = Groq(api_key=key)
+        iso_lang = WHISPER_ISO_CODES.get(language, "en")
         transcription = client.audio.transcriptions.create(
             file=(filename, audio_bytes),
             model="whisper-large-v3-turbo",
+            language=iso_lang,
         )
         text = getattr(transcription, "text", None) or str(transcription)
         return text.strip(), None
@@ -230,7 +263,72 @@ def transcribe_voice_audio(audio_bytes, filename="query.wav", override_key=""):
         return None, _sanitize_error(err)
 
 
-def generate_llm_advice(prompt, context=None, question="", language="English", provider_override="Auto", api_key_override=""):
+def analyze_leaf_image(image_bytes, crop="Crop", soil="Loamy", location="India", language="English", symptom_hint=""):
+    """Analyze an uploaded crop/leaf photo with Groq Vision or Gemini Vision."""
+    b64_data, mime = _prepare_image_b64(image_bytes)
+    prompt = (
+        f"You are an expert agricultural plant pathologist (GreenHarvest AI). Respond in {language or 'English'}.\n"
+        f"Crop selected: {crop} | Soil: {soil} | Region: {location}\n"
+        + (f"Farmer noted symptom hint: {symptom_hint}\n" if symptom_hint else "")
+        + "\nInspect the uploaded image carefully:\n"
+        "1. First verify whether this is actually a plant/crop/leaf photo. If not, clearly explain what appears and ask for a clear close-up leaf photo.\n"
+        "2. If it is a crop/leaf, identify visible health indicators (fungal lesions, rust pustules, chlorosis/yellowing, viral leaf curl, pest chewing, or healthy foliage).\n"
+        "3. State the likely issue or deficiency clearly, plus immediate organic/biological & chemical remedy steps and prevention tips."
+    )
+
+    groq_key = _get_secret("GROQ_API_KEY")
+    last_err = None
+    if groq_key:
+        client = Groq(api_key=groq_key)
+        for model in GROQ_VISION_MODELS:
+            try:
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_data}"}},
+                            ],
+                        }
+                    ],
+                    temperature=0.3,
+                )
+                text = (response.choices[0].message.content or "").strip()
+                if text:
+                    return text, f"Vision AI analysis via Groq (`{model}`)"
+            except Exception as err:
+                last_err = f"Groq {model} -> {_sanitize_error(err)}"
+
+    gemini_key = _get_secret("GEMINI_API_KEY")
+    if gemini_key:
+        for model in GEMINI_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+            payload = json.dumps({
+                "contents": [{
+                    "parts": [
+                        {"text": prompt},
+                        {"inlineData": {"mimeType": mime, "data": b64_data}},
+                    ]
+                }],
+                "generationConfig": {"temperature": 0.3},
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=18) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                parts = (((body.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts).strip()
+                if text:
+                    return text, f"Vision AI analysis via Google Gemini (`{model}`)"
+            except Exception as err:
+                last_err = f"Gemini {model} -> {_sanitize_error(err)}"
+
+    return None, f"Vision model unavailable ({last_err or 'No vision-enabled API key configured'})."
+
+
+def generate_llm_advice(prompt, context=None, question="", language="English"):
     system_prompt = (
         "You are AgriGPT (GreenHarvest AI), a practical sustainable farming advisor for Indian agriculture. "
         f"Respond in {language or 'English'}. "
@@ -238,34 +336,18 @@ def generate_llm_advice(prompt, context=None, question="", language="English", p
         "irrigation method, land size, live weather forecast, pest/disease risks, and mandi market strategy."
     )
 
-    override_key = (api_key_override or "").strip()
-    choice = (provider_override or "Auto").lower()
-
     providers_to_try = []
-    if "gemini" in choice:
-        k = override_key or _get_secret("GEMINI_API_KEY")
+    for label, fn, env_name in [
+        ("Groq", _call_groq, "GROQ_API_KEY"),
+        ("Gemini", _call_gemini, "GEMINI_API_KEY"),
+        ("OpenRouter", _call_openrouter, "OPENROUTER_API_KEY"),
+    ]:
+        k = _get_secret(env_name)
         if k:
-            providers_to_try.append(("Gemini", _call_gemini, k))
-    elif "openrouter" in choice:
-        k = override_key or _get_secret("OPENROUTER_API_KEY")
-        if k:
-            providers_to_try.append(("OpenRouter", _call_openrouter, k))
-    elif "groq" in choice:
-        k = override_key or _get_secret("GROQ_API_KEY")
-        if k:
-            providers_to_try.append(("Groq", _call_groq, k))
-    else:
-        for label, fn, env_name in [
-            ("Groq", _call_groq, "GROQ_API_KEY"),
-            ("Gemini", _call_gemini, "GEMINI_API_KEY"),
-            ("OpenRouter", _call_openrouter, "OPENROUTER_API_KEY"),
-        ]:
-            k = override_key or _get_secret(env_name)
-            if k:
-                providers_to_try.append((label, fn, k))
+            providers_to_try.append((label, fn, k))
 
     if not providers_to_try:
-        _set_llm_status("Offline agronomic engine active (no live LLM API key configured).")
+        _set_llm_status("Offline agronomic engine active (server API key not configured).")
         return _build_structured_fallback(context, question=question, language=language)
 
     errors = []

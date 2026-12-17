@@ -8,8 +8,6 @@ def orchestrate_response(
     farmer_context=None,
     question="",
     language="English",
-    provider_override="Auto",
-    api_key_override="",
     quick_qa=False,
 ):
     farmer = farmer_context or {
@@ -21,6 +19,8 @@ def orchestrate_response(
         "Irrigation": "Canal",
     }
 
+    area_acres = farmer.get("AreaAcres")
+
     weather_info = get_weather_forecast(
         region=farmer.get("Location", "Unknown"),
         season=farmer.get("Season", "Rabi"),
@@ -31,14 +31,16 @@ def orchestrate_response(
         soil_type=farmer.get("SoilType", "Loamy"),
         irrigation=farmer.get("Irrigation", "Drip"),
         season=farmer.get("Season", "Rabi"),
+        area_acres=area_acres,
     )
 
     market_info = get_market_insights(
         crop=farmer.get("Crop", "Wheat"),
         region=farmer.get("Location", "Unknown"),
+        area_acres=area_acres,
     )
 
-    area_line = f"- Land Area: {farmer.get('AreaAcres')} acres\n" if farmer.get("AreaAcres") else ""
+    area_line = f"- Land Area: {area_acres} acres\n" if area_acres else ""
     question_block = f"\nFarmer Question: {question.strip()}\n" if question and str(question).strip() else ""
 
     if quick_qa and question and str(question).strip():
@@ -101,8 +103,6 @@ Based on the above information, please provide a clear, practical plan covering:
         },
         question=question,
         language=language,
-        provider_override=provider_override,
-        api_key_override=api_key_override,
     )
 
     return {

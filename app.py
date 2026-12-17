@@ -14,7 +14,7 @@ from agents.expert_agent import (
 from agents.orchestrator import orchestrate_response
 from agents.weather_agent import get_weather_forecast
 from utils.db_utils import get_recent_interactions, init_db, log_interaction
-from utils.llm_utils import transcribe_voice_audio
+from utils.llm_utils import analyze_leaf_image, transcribe_voice_audio
 
 st.set_page_config(
     page_title="GreenHarvest AI — AgriGPT",
@@ -43,6 +43,20 @@ TTS_LANG_CODES = {
     "Malayalam (മലയാളം)": "ml-IN",
     "Marathi (मराठी)": "mr-IN",
 }
+
+REGIONS = [
+    "Tamil Nadu",
+    "Punjab",
+    "Kerala",
+    "Andhra Pradesh",
+    "Telangana",
+    "Maharashtra",
+    "Karnataka",
+    "Uttar Pradesh",
+    "Other (Custom City / State)",
+]
+
+SEASONS = ["Kharif", "Rabi", "Zaid"]
 
 
 def _render_tts_button(text, lang_label):
@@ -83,21 +97,7 @@ def _render_tts_button(text, lang_label):
         height=44,
     )
 
-REGIONS = [
-    "Tamil Nadu",
-    "Punjab",
-    "Kerala",
-    "Andhra Pradesh",
-    "Telangana",
-    "Maharashtra",
-    "Karnataka",
-    "Uttar Pradesh",
-    "Other (Custom City / State)",
-]
 
-SEASONS = ["Kharif", "Rabi", "Zaid"]
-
-# Subtle card styling that adapts cleanly to Streamlit Dark & Light themes
 st.markdown(
     """
     <style>
@@ -123,43 +123,30 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Sidebar Controls: Regional Language, Farm Size & Optional API Key Tester
+# Clean Farmer-Focused Sidebar (no developer API key inputs exposed to end users)
 with st.sidebar:
     st.header("⚙️ Advisory Settings")
     selected_language = st.selectbox("Preferred Language", LANGUAGES, index=0)
     farm_acres = st.number_input("Land Area (Acres)", min_value=0.25, max_value=500.0, value=2.0, step=0.5)
 
     st.divider()
-    st.subheader("🔑 AI Provider Setup")
-    provider_choice = st.selectbox(
-        "LLM Provider",
-        ["Auto (Secrets / Env)", "Groq (Free Tier)", "Google Gemini (Free Tier)", "OpenRouter (Free Tier)"],
-    )
-    user_api_key = st.text_input(
-        "Temporary Session API Key (Optional)",
-        type="password",
-        placeholder="Paste Groq / Gemini / OpenRouter key to test live AI",
-        help="Stored only in browser session memory; overrides Streamlit Secrets when provided.",
-    )
-
-    with st.expander("🔐 Architecture & API Security"):
+    with st.expander("🛡️ About GreenHarvest AI", expanded=True):
         st.markdown(
-            "- **Server-side Secrets:** Production keys remain in Streamlit Secrets (`.streamlit/secrets.toml`) / env vars and are never exposed in URLs.\n"
-            "- **Live Open-Meteo Integration:** Real-time weather & 3-day rain outlook without needing extra API keys.\n"
-            "- **Resilient Multi-Agent Fallback:** Uses local expert NPK, irrigation, pest, seed & mandi tables whenever no LLM key is active."
+            "- **Real-Time Weather:** Open-Meteo 3-day temperature, humidity & rain forecast.\n"
+            "- **Scaled Agronomy:** NPK bags, irrigation & yield economics scaled automatically to your land acreage.\n"
+            "- **Secure Backend:** AI credentials stay strictly server-side with automatic fallback protection."
         )
 
 st.title("🌾 GreenHarvest AI — AgriGPT Sustainable Farming Assistant")
-st.caption("Multi-agent farming advisor combining real-time Open-Meteo weather, soil & crop agronomy, disease remedies, mandi insights, and Generative AI.")
+st.caption("Multi-agent farming advisor combining real-time Open-Meteo weather, scaled fertilizer math, AI leaf diagnosis, voice support, and mandi market intelligence.")
 
-# Load preset CSV dataset safely
 preset_df = pd.DataFrame()
 try:
     preset_df = pd.read_csv("data/farmer_advisor_dataset.csv")
 except FileNotFoundError:
     pass
 
-# Section 1: Farmer Input Mode (Existing CSV Presets OR Custom Farmer Entry)
+# Section 1: Farmer Profile & Input Mode
 st.subheader("👩‍🌾 Farmer Profile & Input Mode")
 input_mode = st.radio(
     "Choose Profile Mode",
@@ -208,7 +195,7 @@ else:
     with st.expander("📋 Custom Farmer Profile Summary", expanded=False):
         st.json(selected_farmer)
 
-# Live context preview for Dashboard Cards
+# Live Context Preview for the 6 Dashboard Cards (scaled to farm_acres)
 live_weather_preview = get_weather_forecast(
     region=selected_farmer.get("Location", "Unknown"),
     season=selected_farmer.get("Season", "Kharif"),
@@ -218,6 +205,7 @@ live_agro_preview = get_agro_advice(
     soil_type=selected_farmer.get("SoilType", "Clay"),
     irrigation=selected_farmer.get("Irrigation", "Drip"),
     season=selected_farmer.get("Season", "Kharif"),
+    area_acres=farm_acres,
 )
 
 # Section 2: Card-Based Service Dashboard
@@ -226,7 +214,7 @@ _e = html.escape
 r1c1, r1c2, r1c3 = st.columns(3)
 with r1c1:
     st.markdown(
-        f'<div class="gh-card"><h4>🧪 Fertilizer Suggestions</h4><p>{_e(live_agro_preview.get("Fertilizer", ""))}</p></div>',
+        f'<div class="gh-card"><h4>🧪 Fertilizer Suggestions ({farm_acres:g} ac)</h4><p>{_e(live_agro_preview.get("Fertilizer", ""))}</p></div>',
         unsafe_allow_html=True,
     )
 with r1c2:
@@ -257,7 +245,7 @@ with r2c3:
         unsafe_allow_html=True,
     )
 
-# Section 3: Voice Input & Crop Disease Scanner Interactive Tools
+# Section 3: Interactive Voice Assistant & AI Leaf Disease Scanner
 tool_col1, tool_col2 = st.columns(2)
 with tool_col1:
     with st.expander("🎙️ Voice & Question Assistant", expanded=True):
@@ -287,7 +275,7 @@ with tool_col1:
                     transcript, v_err = transcribe_voice_audio(
                         audio_bytes,
                         filename=audio_name,
-                        override_key=user_api_key if ("auto" in provider_choice.lower() or "groq" in provider_choice.lower()) else "",
+                        language=selected_language,
                     )
                     if transcript:
                         st.session_state["farmer_question"] = transcript
@@ -295,8 +283,6 @@ with tool_col1:
                             farmer_context=selected_farmer,
                             question=transcript,
                             language=selected_language,
-                            provider_override=provider_choice,
-                            api_key_override=user_api_key,
                             quick_qa=True,
                         )
                         st.session_state["voice_answer"] = qa_res.get("LLM Response", "")
@@ -318,8 +304,6 @@ with tool_col1:
                         farmer_context=selected_farmer,
                         question=farmer_question,
                         language=selected_language,
-                        provider_override=provider_choice,
-                        api_key_override=user_api_key,
                         quick_qa=True,
                     )
                     st.session_state["voice_answer"] = qa_res.get("LLM Response", "")
@@ -334,20 +318,48 @@ with tool_col1:
 
 with tool_col2:
     with st.expander("🔬 Crop Disease Scanner & Remedy Lookup", expanded=True):
+        if "vision_diagnosis" not in st.session_state:
+            st.session_state["vision_diagnosis"] = ""
+        if "vision_status" not in st.session_state:
+            st.session_state["vision_status"] = ""
+
         crop_diseases = get_crop_diseases(selected_farmer.get("Crop"))
         disease_names = list(crop_diseases.keys())
         selected_symptom = st.selectbox(
             f"Select observed symptom / disease for {selected_farmer.get('Crop')}",
             disease_names,
         )
+        if selected_symptom:
+            st.info(f"**Remedy Guide ({selected_symptom}):** {crop_diseases[selected_symptom]}")
+
         leaf_photo = st.file_uploader(
-            "Upload affected crop / leaf image (optional preview)",
+            "Upload affected crop / leaf image for AI Diagnosis",
             type=["png", "jpg", "jpeg"],
         )
         if leaf_photo is not None:
             st.image(leaf_photo, caption=f"Uploaded sample ({selected_farmer.get('Crop')})", width=220)
-        if selected_symptom:
-            st.info(f"**Recommended Treatment ({selected_symptom}):** {crop_diseases[selected_symptom]}")
+            if st.button("🔬 Analyze Leaf Image with AI", type="primary"):
+                with st.spinner("Inspecting leaf photo with Vision AI..."):
+                    diag_text, diag_status = analyze_leaf_image(
+                        leaf_photo.getvalue(),
+                        crop=selected_farmer.get("Crop", "Crop"),
+                        soil=selected_farmer.get("SoilType", "Loamy"),
+                        location=selected_farmer.get("Location", "India"),
+                        language=selected_language,
+                        symptom_hint=selected_symptom or "",
+                    )
+                    if diag_text:
+                        st.session_state["vision_diagnosis"] = diag_text
+                        st.session_state["vision_status"] = diag_status
+                    else:
+                        st.warning(diag_status)
+
+        if st.session_state.get("vision_diagnosis"):
+            st.markdown("#### 🩺 AI Leaf Photo Diagnosis")
+            st.markdown(st.session_state["vision_diagnosis"])
+            _render_tts_button(st.session_state["vision_diagnosis"], selected_language)
+            if st.session_state.get("vision_status"):
+                st.caption(st.session_state["vision_status"])
 
 # Section 4: Primary AI Orchestration Action
 st.divider()
@@ -357,8 +369,6 @@ if st.button("🚀 Generate Farming Advice", type="primary"):
             farmer_context=selected_farmer,
             question=farmer_question,
             language=selected_language,
-            provider_override=provider_choice,
-            api_key_override=user_api_key,
         )
         try:
             log_interaction(
@@ -381,6 +391,7 @@ if st.button("🚀 Generate Farming Advice", type="primary"):
 
     st.subheader("🤖 AI Recommendations")
     st.markdown(result.get("LLM Response", ""))
+    _render_tts_button(result.get("LLM Response", ""), selected_language)
     llm_status = st.session_state.get("llm_status")
     if llm_status:
         st.caption(llm_status)

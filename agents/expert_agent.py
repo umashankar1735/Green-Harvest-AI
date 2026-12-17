@@ -146,6 +146,18 @@ IRRIGATION_TIPS = {
 }
 
 
+CROP_NPK_PER_ACRE = {
+    "Rice": (60, 30, 30),
+    "Wheat": (120, 60, 40),
+    "Banana": (160, 45, 220),
+    "Cotton": (80, 40, 40),
+    "Maize": (100, 50, 40),
+    "Tomato": (80, 60, 60),
+    "Groundnut": (20, 40, 30),
+    "Sugarcane": (100, 35, 45),
+}
+
+
 def get_crop_list():
     return list(CROP_KNOWLEDGE.keys())
 
@@ -166,7 +178,23 @@ def _match_key(mapping, value):
     return None
 
 
-def get_agro_advice(crop=None, soil_type=None, irrigation=None, season=None):
+def _estimate_fertilizer_bags(crop_key, area_acres):
+    n_ac, p_ac, k_ac = CROP_NPK_PER_ACRE.get(crop_key, (60, 30, 30))
+    acres = max(0.25, float(area_acres))
+    tot_n = round(n_ac * acres)
+    tot_p = round(p_ac * acres)
+    tot_k = round(k_ac * acres)
+    dap_kg = round(tot_p / 0.46)
+    mop_kg = round(tot_k / 0.60)
+    rem_n = max(0, tot_n - round(dap_kg * 0.18))
+    urea_kg = round(rem_n / 0.46)
+    return (
+        f"For {acres:g} ac total: ~{tot_n} kg N, {tot_p} kg P2O5, {tot_k} kg K2O "
+        f"(approx {urea_kg} kg Urea, {dap_kg} kg DAP, {mop_kg} kg MOP)."
+    )
+
+
+def get_agro_advice(crop=None, soil_type=None, irrigation=None, season=None, area_acres=None):
     crop_key = _match_key(CROP_KNOWLEDGE, crop)
     soil_key = _match_key(SOIL_TIPS, soil_type) or "Loamy"
     irrig_key = _match_key(IRRIGATION_TIPS, irrigation) or "Drip"
@@ -192,6 +220,9 @@ def get_agro_advice(crop=None, soil_type=None, irrigation=None, season=None):
         disease_summary = "Leaf Spot / Blight: Ensure spacing, clear lower infected leaves, and avoid overhead irrigation late in the day."
         seeds_note = f"Choose certified, region-adapted {crop_label} varieties resistant to major {season or 'seasonal'} diseases."
         general = f"Follow clean field sanitation and crop rotation with legumes after harvesting {crop_label}."
+
+    if area_acres:
+        fert_note = f"{fert_note} | {_estimate_fertilizer_bags(crop_key, area_acres)}"
 
     return {
         "Fertilizer": fert_note,
