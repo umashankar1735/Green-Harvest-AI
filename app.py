@@ -1,16 +1,9 @@
 import streamlit as st
 import pandas as pd
 from agents.orchestrator import orchestrate_response
-import openai
 
 st.title("🌾 AgriGPT - Sustainable Farming Assistant")
 
-from openai import OpenAI
-
-# For Groq
-from groq import Groq
-client = Groq(api_key=st.secrets["GROQ_API_KEY"])  # Key name MUST match secrets
-    
 # Load dataset
 try:
     df = pd.read_csv("data/farmer_advisor_dataset.csv")
@@ -32,7 +25,7 @@ except Exception as e:
 st.write("📋 Selected Farmer Details:", selected_farmer)
 
 if st.button("Generate Farming Advice"):
-    with st.spinner("Generating advice using OpenAI..."):
+    with st.spinner("Generating farming advice..."):
         result = orchestrate_response(farmer_context=selected_farmer)
 
     st.subheader("👨‍🌾 Farmer Context")
@@ -46,6 +39,9 @@ if st.button("Generate Farming Advice"):
 
     st.subheader("📈 Market Trends")
     st.json(result.get("Market Trends", {}))
-    
+
     st.subheader("🤖 AI Recommendations")
     st.write(result.get("LLM Response", ""))
+    llm_status = st.session_state.get("llm_status")
+    if llm_status:
+        st.caption(llm_status)

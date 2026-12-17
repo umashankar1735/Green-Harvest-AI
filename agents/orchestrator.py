@@ -50,8 +50,16 @@ Based on the above information, please provide:
 4. Market strategy advice
 """
 
-    # Get response from OpenAI
-    response = generate_llm_advice(prompt)
+    # Get response from LLM (with structured data-driven fallback)
+    response = generate_llm_advice(
+        prompt,
+        context={
+            "farmer": farmer_context,
+            "weather": weather_info,
+            "agro": agro_info,
+            "market": market_info,
+        },
+    )
 
     return {
         "Farmer Info": farmer_context,
