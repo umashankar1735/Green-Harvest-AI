@@ -414,26 +414,26 @@ def _render_top_header(farmer, farm_acres, lang_label):
     season = _e(str(farmer.get("Season", "Kharif")))
     lang_short = _e(str(lang_label).split(" ")[0])
     st.markdown(
-        f"""
-        <div class="gh-header">
-          <div class="gh-brand">
-            <div class="gh-logo">🌾</div>
-            <div>
-              <div class="gh-title-row">
-                <h1 class="gh-title">GreenHarvest AI</h1>
-                <span class="gh-badge">AgriGPT Multi-Agent</span>
-              </div>
-              <p class="gh-subtitle">Real-time weather, acreage-scaled agronomy, AI leaf diagnostics &amp; mandi intelligence</p>
-            </div>
-          </div>
-          <div class="gh-header-pills">
-            <span class="gh-pill">📍 {loc}</span>
-            <span class="gh-pill">🌱 {crop} · {season}</span>
-            <span class="gh-pill">📐 {farm_acres:g} ac</span>
-            <span class="gh-pill">🌐 {lang_short}</span>
-          </div>
-        </div>
-        """,
+        (
+            '<div class="gh-header">'
+            '<div class="gh-brand">'
+            '<div class="gh-logo">🌾</div>'
+            '<div>'
+            '<div class="gh-title-row">'
+            '<h1 class="gh-title">GreenHarvest AI</h1>'
+            '<span class="gh-badge">AgriGPT Multi-Agent</span>'
+            '</div>'
+            '<p class="gh-subtitle">Real-time weather, acreage-scaled agronomy, AI leaf diagnostics &amp; mandi intelligence</p>'
+            '</div>'
+            '</div>'
+            '<div class="gh-header-pills">'
+            f'<span class="gh-pill">📍 {loc}</span>'
+            f'<span class="gh-pill">🌱 {crop} · {season}</span>'
+            f'<span class="gh-pill">📐 {farm_acres:g} ac</span>'
+            f'<span class="gh-pill">🌐 {lang_short}</span>'
+            '</div>'
+            '</div>'
+        ),
         unsafe_allow_html=True,
     )
 
@@ -452,11 +452,22 @@ def _extract_bag_summary(fert_text):
     return "Balanced N-P-K dose calculated"
 
 
+def _clip_text(text, max_len=72):
+    txt = str(text or "").strip()
+    if len(txt) <= max_len:
+        return txt
+    clipped = txt[: max_len - 1].rsplit(" ", 1)[0].rstrip(".,;:-— ")
+    return f"{clipped}…"
+
+
 def _render_kpi_strip(weather_res, agro_res, market_res, farm_acres):
     temp_raw = str(weather_res.get("Temperature", "N/A"))
     temp_val = temp_raw.split("(")[0].strip() or "N/A"
     hum_val = str(weather_res.get("Humidity", "N/A"))
-    cond_val = str(weather_res.get("Condition", weather_res.get("Advisory", "Forecast active")))[:56]
+    cond_val = _clip_text(
+        weather_res.get("Condition") or weather_res.get("Forecast") or weather_res.get("Advisory", "Forecast active"),
+        max_len=64,
+    )
 
     price_raw = str(market_res.get("Current Price", "Check e-NAM"))
     price_val = price_raw.split("(")[0].strip()
@@ -476,30 +487,30 @@ def _render_kpi_strip(weather_res, agro_res, market_res, farm_acres):
     bag_val = _extract_bag_summary(fert_text)
 
     st.markdown(
-        f"""
-        <div class="gh-kpi-grid">
-          <div class="gh-kpi-card gh-acc-blue">
-            <div class="gh-kpi-label">🌦️ Live Weather</div>
-            <div class="gh-kpi-value">{_e(temp_val)}</div>
-            <div class="gh-kpi-sub">Humidity: {_e(hum_val)} · {_e(cond_val)}</div>
-          </div>
-          <div class="gh-kpi-card gh-acc-green">
-            <div class="gh-kpi-label">📈 Mandi Benchmark</div>
-            <div class="gh-kpi-value">{_e(price_val)}</div>
-            <div class="gh-kpi-sub">Demand: {_e(demand_val)} · Trend: {_e(trend_val)}</div>
-          </div>
-          <div class="gh-kpi-card gh-acc-amber">
-            <div class="gh-kpi-label">🌾 Est. Harvest Output</div>
-            <div class="gh-kpi-value">{_e(qty_val)}</div>
-            <div class="gh-kpi-sub">{_e(rev_val)}</div>
-          </div>
-          <div class="gh-kpi-card gh-acc-violet">
-            <div class="gh-kpi-label">🧪 Fertilizer Target ({farm_acres:g} ac)</div>
-            <div class="gh-kpi-value">{_e(npk_val)}</div>
-            <div class="gh-kpi-sub">{_e(bag_val)}</div>
-          </div>
-        </div>
-        """,
+        (
+            '<div class="gh-kpi-grid">'
+            '<div class="gh-kpi-card gh-acc-blue">'
+            '<div class="gh-kpi-label">🌦️ Live Weather</div>'
+            f'<div class="gh-kpi-value">{_e(temp_val)}</div>'
+            f'<div class="gh-kpi-sub">Humidity: {_e(hum_val)} · {_e(cond_val)}</div>'
+            '</div>'
+            '<div class="gh-kpi-card gh-acc-green">'
+            '<div class="gh-kpi-label">📈 Mandi Benchmark</div>'
+            f'<div class="gh-kpi-value">{_e(price_val)}</div>'
+            f'<div class="gh-kpi-sub">Demand: {_e(demand_val)} · Trend: {_e(trend_val)}</div>'
+            '</div>'
+            '<div class="gh-kpi-card gh-acc-amber">'
+            '<div class="gh-kpi-label">🌾 Est. Harvest Output</div>'
+            f'<div class="gh-kpi-value">{_e(qty_val)}</div>'
+            f'<div class="gh-kpi-sub">{_e(rev_val)}</div>'
+            '</div>'
+            '<div class="gh-kpi-card gh-acc-violet">'
+            f'<div class="gh-kpi-label">🧪 Fertilizer Target ({farm_acres:g} ac)</div>'
+            f'<div class="gh-kpi-value">{_e(npk_val)}</div>'
+            f'<div class="gh-kpi-sub">{_e(bag_val)}</div>'
+            '</div>'
+            '</div>'
+        ),
         unsafe_allow_html=True,
     )
 
@@ -560,17 +571,17 @@ def _render_service_grid(farmer, agro_res, weather_res, farm_acres):
         ),
     ]
     html_cards = "".join(
-        f"""
-        <div class="gh-service-card {acc}">
-          <div>
-            <div class="gh-service-head">
-              <h4 class="gh-service-title">{_e(title)}</h4>
-              <span class="gh-tag">{_e(tag)}</span>
-            </div>
-            <p class="gh-service-body">{_e(str(body))}</p>
-          </div>
-        </div>
-        """
+        (
+            f'<div class="gh-service-card {acc}">'
+            f'<div>'
+            f'<div class="gh-service-head">'
+            f'<h4 class="gh-service-title">{_e(title)}</h4>'
+            f'<span class="gh-tag">{_e(tag)}</span>'
+            f'</div>'
+            f'<p class="gh-service-body">{_e(str(body))}</p>'
+            f'</div>'
+            f'</div>'
+        )
         for acc, title, tag, body in cards
     )
     st.markdown(f'<div class="gh-service-grid">{html_cards}</div>', unsafe_allow_html=True)
