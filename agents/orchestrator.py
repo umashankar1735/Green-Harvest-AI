@@ -3,37 +3,52 @@ from agents.expert_agent import get_agro_advice
 from agents.market_agent import get_market_insights
 from utils.llm_utils import generate_llm_advice
 
-def orchestrate_response(farmer_context):
-    # Get weather info
+
+def orchestrate_response(
+    farmer_context=None,
+    question="",
+    language="English",
+    provider_override="Auto",
+    api_key_override="",
+):
+    farmer = farmer_context or {
+        "Name": "Ramesh",
+        "Location": "Tamil Nadu",
+        "Crop": "Rice",
+        "SoilType": "Clay",
+        "Season": "Kharif",
+        "Irrigation": "Canal",
+    }
+
     weather_info = get_weather_forecast(
-        region=farmer_context.get("Location", "Unknown"),
-        season=farmer_context.get("Season", "Rabi")
+        region=farmer.get("Location", "Unknown"),
+        season=farmer.get("Season", "Rabi"),
     )
 
-    # Get agro advice
     agro_info = get_agro_advice(
-        crop=farmer_context.get("Crop", "Wheat"),
-        soil_type=farmer_context.get("SoilType", "Loamy"),
-        irrigation=farmer_context.get("Irrigation", "Drip"),
-        season=farmer_context.get("Season", "Rabi")
+        crop=farmer.get("Crop", "Wheat"),
+        soil_type=farmer.get("SoilType", "Loamy"),
+        irrigation=farmer.get("Irrigation", "Drip"),
+        season=farmer.get("Season", "Rabi"),
     )
 
-    # Get market insights
     market_info = get_market_insights(
-        crop=farmer_context.get("Crop", "Wheat"),
-        region=farmer_context.get("Location", "Unknown")
+        crop=farmer.get("Crop", "Wheat"),
+        region=farmer.get("Location", "Unknown"),
     )
 
-    # Prepare prompt for OpenAI
+    area_line = f"- Land Area: {farmer.get('AreaAcres')} acres\n" if farmer.get("AreaAcres") else ""
+    question_block = f"\nFarmer Question: {question.strip()}\n" if question and str(question).strip() else ""
+
     prompt = f"""
 Farmer Details:
-- Name: {farmer_context.get('Name', 'Unknown')}
-- Crop: {farmer_context.get('Crop', 'Unknown')}
-- Location: {farmer_context.get('Location', 'Unknown')}
-- Soil Type: {farmer_context.get('SoilType', 'Unknown')}
-- Irrigation: {farmer_context.get('Irrigation', 'Unknown')}
-- Season: {farmer_context.get('Season', 'Unknown')}
-
+- Name: {farmer.get('Name', 'Unknown')}
+- Crop: {farmer.get('Crop', 'Unknown')}
+- Location: {farmer.get('Location', 'Unknown')}
+- Soil Type: {farmer.get('SoilType', 'Unknown')}
+- Irrigation: {farmer.get('Irrigation', 'Unknown')}
+- Season: {farmer.get('Season', 'Unknown')}
+{area_line}{question_block}
 Weather Forecast:
 {weather_info}
 
@@ -43,28 +58,31 @@ Expert Advice:
 Market Trends:
 {market_info}
 
-Based on the above information, please provide:
-1. Personalized farming recommendations
-2. Potential risks to watch for
-3. Suggested actions for the current season
+Based on the above information, please provide a clear, practical plan covering:
+1. Personalized farming recommendations (nutrient dosage, soil health, seed & irrigation schedule)
+2. Potential risks to watch for (weather & pests)
+3. Suggested actions & disease control for the current season
 4. Market strategy advice
 """
 
-    # Get response from LLM (with structured data-driven fallback)
     response = generate_llm_advice(
         prompt,
         context={
-            "farmer": farmer_context,
+            "farmer": farmer,
             "weather": weather_info,
             "agro": agro_info,
             "market": market_info,
         },
+        question=question,
+        language=language,
+        provider_override=provider_override,
+        api_key_override=api_key_override,
     )
 
     return {
-        "Farmer Info": farmer_context,
+        "Farmer Info": farmer,
         "Weather Forecast": weather_info,
         "Expert Advice": agro_info,
         "Market Trends": market_info,
-        "LLM Response": response
+        "LLM Response": response,
     }

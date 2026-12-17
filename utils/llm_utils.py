@@ -1,24 +1,37 @@
+import json
 import os
 import re
+import urllib.error
+import urllib.request
 import streamlit as st
 from groq import Groq
 
-# Current Groq free-tier / production models to try in order
-MODELS = [
+GROQ_MODELS = [
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "llama-3.3-70b-versatile",
     "llama-3.1-8b-instant",
 ]
 
+GEMINI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+]
 
-def _get_groq_api_key():
-    """Safely read GROQ_API_KEY from environment or Streamlit secrets."""
-    env_key = (os.environ.get("GROQ_API_KEY") or "").strip()
-    if env_key:
-        return env_key
+OPENROUTER_MODELS = [
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "openai/gpt-oss-20b:free",
+    "google/gemma-3-27b-it:free",
+]
+
+
+def _get_secret(key_name):
+    env_val = (os.environ.get(key_name) or "").strip()
+    if env_val:
+        return env_val
     try:
-        secret_val = st.secrets.get("GROQ_API_KEY")
+        secret_val = st.secrets.get(key_name)
         return str(secret_val).strip() if secret_val else ""
     except Exception:
         return ""
@@ -33,7 +46,7 @@ def _set_llm_status(message):
 
 def _sanitize_error(err):
     text = f"{type(err).__name__}: {err}"
-    text = re.sub(r"gsk_[A-Za-z0-9_-]+", "[REDACTED]", text)
+    text = re.sub(r"(gsk_|AIza|sk-or-)[A-Za-z0-9_-]+", "[REDACTED]", text)
     return text[:180]
 
 
@@ -44,8 +57,8 @@ def _clean_text(val, default):
     return text if text else default
 
 
-def _build_structured_fallback(context=None):
-    """Build deterministic crop/weather/market advice when no live LLM key responds."""
+def _build_structured_fallback(context=None, question="", language="English"):
+    """Build deterministic multi-agent farming advice when no live LLM key is active."""
     ctx = context or {}
     farmer = ctx.get("farmer") or {}
     weather = ctx.get("weather") or {}
@@ -55,16 +68,21 @@ def _build_structured_fallback(context=None):
     name = _clean_text(farmer.get("Name"), "Farmer")
     crop = _clean_text(farmer.get("Crop"), "Crop")
     location = _clean_text(farmer.get("Location"), "Region")
-    soil = _clean_text(farmer.get("SoilType"), "Soil")
+    soil = _clean_text(farmer.get("SoilType"), "Loamy")
     season = _clean_text(farmer.get("Season"), "Current Season")
     irrigation = _clean_text(farmer.get("Irrigation"), "Standard")
+    acres = farmer.get("AreaAcres")
 
-    fertilizer = _clean_text(agro.get("Fertilizer"), "Follow balanced NPK soil test dosage.")
+    fertilizer = _clean_text(agro.get("Fertilizer"), "Follow balanced NPK dosage based on soil test.")
+    soil_health = _clean_text(agro.get("Soil Health"), "Incorporate decomposed FYM or vermicompost.")
     water_mgmt = _clean_text(agro.get("Water Management"), "Irrigate based on soil moisture retention.")
     pest_ctrl = _clean_text(agro.get("Pest Control"), "Scout leaves weekly for early pest activity.")
-    general_advice = _clean_text(agro.get("General Advice"), "Maintain field drainage and crop spacing.")
+    diseases = _clean_text(agro.get("Diseases & Remedies"), "Maintain field sanitation and drainage.")
+    seeds = _clean_text(agro.get("Recommended Seeds"), "Use certified region-adapted seeds.")
+    general_advice = _clean_text(agro.get("General Advice"), "Maintain field drainage and spacing.")
 
     temp = _clean_text(weather.get("Temperature"), "Seasonal range")
+    humidity = _clean_text(weather.get("Humidity"), "Seasonal humidity")
     rainfall = _clean_text(weather.get("Rainfall"), "Moderate")
     advisory = _clean_text(weather.get("Advisory"), "Monitor local weather updates before spraying.")
 
@@ -73,61 +91,191 @@ def _build_structured_fallback(context=None):
     trend = _clean_text(market.get("Price Trend"), "Stable")
     market_advice = _clean_text(market.get("Market Advice"), "Compare local mandi and FPO rates before sale.")
 
+    area_line = f"- **Farm Scale Note ({acres} acres):** Multiply per-acre nutrient inputs proportionally.\n" if acres else ""
+    question_line = (
+        f"### Query Response: _{question.strip()}_\n"
+        f"- Apply the soil, pest, and disease guidance below specifically tailored to **{crop}** on **{soil}** soil under **{season}** weather ({temp}, {humidity} humidity).\n\n"
+        if question and str(question).strip()
+        else ""
+    )
+    lang_note = (
+        f"\n\n> *Note: Direct {language} translation requires an active Groq, Gemini, or OpenRouter key; "
+        "structured live data recommendations are displayed below.*"
+        if language and not language.startswith("English")
+        else ""
+    )
+
     return (
+        f"{question_line}"
         f"### 1. Personalized Farming Recommendations ({name} — {crop})\n"
-        f"- **Nutrient Plan ({soil} Soil):** {fertilizer}\n"
-        f"- **Irrigation ({irrigation}):** {water_mgmt}\n"
-        f"- **Crop Care:** {general_advice}\n\n"
+        f"- **Fertilizer Suggestions ({soil} Soil):** {fertilizer}\n"
+        f"{area_line}"
+        f"- **Soil Health Care:** {soil_health}\n"
+        f"- **Water & Irrigation ({irrigation}):** {water_mgmt}\n"
+        f"- **Seed Selection & Sowing:** {seeds} | {general_advice}\n\n"
         f"### 2. Potential Risks to Watch ({location})\n"
-        f"- **Weather Outlook:** {temp}, Rainfall: {rainfall}. {advisory}\n"
-        f"- **Pest & Disease Control:** {pest_ctrl}\n\n"
-        f"### 3. Suggested Actions for {season}\n"
-        f"- Inspect {soil.lower()} moisture retention before scheduling your next {irrigation.lower()} irrigation cycle.\n"
-        f"- Time fertilizer application during dry weather windows.\n\n"
+        f"- **Weather Outlook:** Temp {temp} | Humidity {humidity} | Rain: {rainfall}\n"
+        f"- **Field Weather Advisory:** {advisory}\n"
+        f"- **Pest Pressure:** {pest_ctrl}\n\n"
+        f"### 3. Suggested Actions & Disease Remedies ({season})\n"
+        f"- **Key Diseases & Treatment:** {diseases}\n"
+        f"- Inspect {soil.lower()} root-zone moisture before running your next {irrigation.lower()} cycle.\n"
+        f"- Schedule basal/top-dress nutrients only during dry weather windows.\n\n"
         f"### 4. Market Strategy Advice\n"
-        f"- **Current Rate:** {price} | **Demand:** {demand} ({trend} trend)\n"
+        f"- **Current Price:** {price} | **Demand:** {demand} ({trend} trend)\n"
         f"- **Strategy:** {market_advice}"
+        f"{lang_note}"
     )
 
 
-def generate_llm_advice(prompt, context=None):
-    api_key = _get_groq_api_key()
-    if not api_key:
-        _set_llm_status("Offline agronomic engine active (GROQ_API_KEY missing in Streamlit Secrets).")
-        return _build_structured_fallback(context)
-
-    try:
-        client = Groq(api_key=api_key)
-    except Exception as err:
-        _set_llm_status(f"Offline agronomic engine active (Groq client init error: {_sanitize_error(err)})")
-        return _build_structured_fallback(context)
-
-    last_error = "Unknown error"
-
-    for model in MODELS:
+def _call_groq(prompt, api_key, system_prompt):
+    client = Groq(api_key=api_key)
+    last_err = "No models succeeded"
+    for model in GROQ_MODELS:
         try:
             response = client.chat.completions.create(
                 model=model,
                 messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are AgriGPT, a practical sustainable farming advisor for Indian agriculture. "
-                            "Give concise, actionable recommendations tailored to the farmer's crop, soil, season, "
-                            "irrigation method, weather forecast, and market trends."
-                        ),
-                    },
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.7,
+                temperature=0.6,
             )
             content = response.choices[0].message.content
             if content and content.strip():
-                _set_llm_status(f"Live AI active via Groq (`{model}`)")
-                return content
+                return content, f"Live AI active via Groq (`{model}`)", None
         except Exception as err:
-            last_error = f"{model} -> {_sanitize_error(err)}"
-            continue
+            last_err = f"{model} -> {_sanitize_error(err)}"
+    return None, None, last_err
 
-    _set_llm_status(f"Offline agronomic engine active (Groq unavailable: {last_error})")
-    return _build_structured_fallback(context)
+
+def _call_gemini(prompt, api_key, system_prompt):
+    last_err = "No Gemini models succeeded"
+    combined_prompt = f"{system_prompt}\n\n{prompt}"
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload = json.dumps({
+            "contents": [{"parts": [{"text": combined_prompt}]}],
+            "generationConfig": {"temperature": 0.6},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            parts = (((body.get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+            text = "".join(p.get("text", "") for p in parts).strip()
+            if text:
+                return text, f"Live AI active via Google Gemini (`{model}`)", None
+        except urllib.error.HTTPError as err:
+            err_body = err.read().decode("utf-8", "replace")[:140]
+            last_err = f"{model} -> HTTP {err.code}: {re.sub(r'AIza[A-Za-z0-9_-]+', '[REDACTED]', err_body)}"
+        except Exception as err:
+            last_err = f"{model} -> {_sanitize_error(err)}"
+    return None, None, last_err
+
+
+def _call_openrouter(prompt, api_key, system_prompt):
+    last_err = "No OpenRouter models succeeded"
+    for model in OPENROUTER_MODELS:
+        payload = json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.6,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=18) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            text = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content", "").strip()
+            if text:
+                return text, f"Live AI active via OpenRouter (`{model}`)", None
+        except urllib.error.HTTPError as err:
+            err_body = err.read().decode("utf-8", "replace")[:140]
+            last_err = f"{model} -> HTTP {err.code}: {err_body}"
+        except Exception as err:
+            last_err = f"{model} -> {_sanitize_error(err)}"
+    return None, None, last_err
+
+
+def transcribe_voice_audio(audio_bytes, filename="query.wav", override_key=""):
+    """Transcribe voice input with Groq Whisper when an active GROQ_API_KEY is available."""
+    key = (override_key or "").strip() or _get_secret("GROQ_API_KEY")
+    if not key:
+        return None, "Voice transcription requires an active Groq API key (GROQ_API_KEY)."
+    try:
+        client = Groq(api_key=key)
+        transcription = client.audio.transcriptions.create(
+            file=(filename, audio_bytes),
+            model="whisper-large-v3-turbo",
+        )
+        text = getattr(transcription, "text", None) or str(transcription)
+        return text.strip(), None
+    except Exception as err:
+        return None, _sanitize_error(err)
+
+
+def generate_llm_advice(prompt, context=None, question="", language="English", provider_override="Auto", api_key_override=""):
+    system_prompt = (
+        "You are AgriGPT (GreenHarvest AI), a practical sustainable farming advisor for Indian agriculture. "
+        f"Respond in {language or 'English'}. "
+        "Give concise, structured, actionable recommendations tailored to the farmer's crop, soil, season, "
+        "irrigation method, land size, live weather forecast, pest/disease risks, and mandi market strategy."
+    )
+
+    override_key = (api_key_override or "").strip()
+    choice = (provider_override or "Auto").lower()
+
+    providers_to_try = []
+    if "gemini" in choice:
+        k = override_key or _get_secret("GEMINI_API_KEY")
+        if k:
+            providers_to_try.append(("Gemini", _call_gemini, k))
+    elif "openrouter" in choice:
+        k = override_key or _get_secret("OPENROUTER_API_KEY")
+        if k:
+            providers_to_try.append(("OpenRouter", _call_openrouter, k))
+    elif "groq" in choice:
+        k = override_key or _get_secret("GROQ_API_KEY")
+        if k:
+            providers_to_try.append(("Groq", _call_groq, k))
+    else:
+        for label, fn, env_name in [
+            ("Groq", _call_groq, "GROQ_API_KEY"),
+            ("Gemini", _call_gemini, "GEMINI_API_KEY"),
+            ("OpenRouter", _call_openrouter, "OPENROUTER_API_KEY"),
+        ]:
+            k = override_key or _get_secret(env_name)
+            if k:
+                providers_to_try.append((label, fn, k))
+
+    if not providers_to_try:
+        _set_llm_status("Offline agronomic engine active (no live LLM API key configured).")
+        return _build_structured_fallback(context, question=question, language=language)
+
+    errors = []
+    for label, fn, key in providers_to_try:
+        content, status_msg, err = fn(prompt, key, system_prompt)
+        if content:
+            _set_llm_status(status_msg)
+            return content
+        if err:
+            errors.append(f"{label}: {err}")
+
+    _set_llm_status(f"Offline agronomic engine active ({' | '.join(errors)})")
+    return _build_structured_fallback(context, question=question, language=language)
